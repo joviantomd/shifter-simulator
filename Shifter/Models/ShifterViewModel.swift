@@ -71,7 +71,10 @@ class ShifterViewModel: ObservableObject {
     // State to verify that shift actually started from startGear (fixes instant win)
     private var challengeStartedFromStartGear = false
     
+    @Published var showExhaustFlash = false
+    
     private var timer: AnyCancellable?
+    private var grindTimeCounter = 0
     private var gameTimer: AnyCancellable?
     private var grindTimer: AnyCancellable?
     private var luggingHapticCounter = 0
@@ -105,6 +108,7 @@ class ShifterViewModel: ObservableObject {
         isStalled = false
         isCranking = true
         crankTimeCounter = 0
+        HapticManager.shared.starterSolenoidClick()
         rpm = selectedEngine == .v8 ? 180.0 : (selectedEngine == .v10 ? 250.0 : 300.0)
         
         if !isClutchPressed {
@@ -160,7 +164,7 @@ class ShifterViewModel: ObservableObject {
             SoundManager.shared.setRPM(rpm, isGasPressed: false)
             
             if crankTimeCounter % 4 == 0 {
-                HapticManager.shared.engineRumbleTick(intensity: 0.45)
+                HapticManager.shared.crankTickHaptic(phase: crankTimeCounter)
             }
             
             if crankTimeCounter >= 35 {
@@ -208,6 +212,15 @@ class ShifterViewModel: ObservableObject {
             feedbackColor = .green
         }
         
+        if isGrinding {
+            grindTimeCounter += 1
+            if grindTimeCounter % 3 == 0 {
+                HapticManager.shared.continuousGrindHaptic()
+            }
+        } else {
+            grindTimeCounter = 0
+        }
+        
         // 1. Rev-Matching target and evaluation logic
         if clutchLevel >= 0.70 {
             wasClutchDisengaged = true
@@ -226,12 +239,12 @@ class ShifterViewModel: ObservableObject {
                     feedbackText = "✨ PERFECT REV-MATCH! (+5 Poin)"
                     feedbackColor = .green
                     HapticManager.shared.successFeedback()
-                    SoundManager.shared.triggerExhaustPops()
+                    triggerExhaustPop()
                 } else if rpmDiff < 600.0 {
                     feedbackText = "Rev-Match Bagus."
                     feedbackColor = .cyan
                     HapticManager.shared.gearSelected()
-                    SoundManager.shared.triggerExhaustPops()
+                    triggerExhaustPop()
                 } else {
                     feedbackText = "⚠️ SENTAKAN KOPLING! RPM tidak sesuai."
                     feedbackColor = .orange
@@ -271,7 +284,7 @@ class ShifterViewModel: ObservableObject {
         // Trigger BOV and exhaust pops on rapid lift off
         if previousGasLevel > 0.5 && gasLevel < 0.15 && boostLevel > 0.3 {
             SoundManager.shared.playBlowOff()
-            SoundManager.shared.triggerExhaustPops()
+            triggerExhaustPop()
             HapticManager.shared.gearSelected()
             boostLevel = 0.0
         }
@@ -505,7 +518,7 @@ class ShifterViewModel: ObservableObject {
         if clutchLevel >= 0.70 || !isEngineRunning {
             let isDownshift = currentGear != .neutral && newGear != .neutral && newGear != .reverse && currentGear != .reverse && newGear.rawValue < currentGear.rawValue
             if isDownshift && isEngineRunning {
-                SoundManager.shared.triggerExhaustPops()
+                triggerExhaustPop()
             }
             
             currentGear = newGear
@@ -726,6 +739,18 @@ class ShifterViewModel: ObservableObject {
             } else {
                 feedbackText = "Gigi pas, tapi kecepatan kurang sesuai! Butuh \(Int(challenge.targetSpeedRange.lowerBound))-\(Int(challenge.targetSpeedRange.upperBound)) km/h."
                 feedbackColor = .orange
+            }
+        }
+    }
+    
+    func triggerExhaustPop() {
+        SoundManager.shared.triggerExhaustPops()
+        withAnimation(.easeOut(duration: 0.05)) {
+            showExhaustFlash = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            withAnimation(.easeIn(duration: 0.15)) {
+                self?.showExhaustFlash = false
             }
         }
     }

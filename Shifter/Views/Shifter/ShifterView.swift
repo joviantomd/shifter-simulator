@@ -19,6 +19,10 @@ struct ShifterView: View {
             let maxHRange = width * 0.35
             let maxVRange = height * 0.35
             
+            // Grinding vibration offsets
+            let grindX = model.isGrinding ? CGFloat.random(in: -3.0...3.0) : 0.0
+            let grindY = model.isGrinding ? CGFloat.random(in: -3.0...3.0) : 0.0
+            
             ZStack {
                 // Outer bezel plate
                 RoundedRectangle(cornerRadius: 30)
@@ -43,15 +47,15 @@ struct ShifterView: View {
                 
                 // Shifter Knob Lever/Rod (Visual wire representing the metal stick underneath the knob)
                 ShifterLeverStick(
-                    knobX: model.shifterPos.x * maxHRange,
-                    knobY: -model.shifterPos.y * maxVRange,
+                    knobX: model.shifterPos.x * maxHRange + grindX,
+                    knobY: -model.shifterPos.y * maxVRange + grindY,
                     width: width,
                     height: height
                 )
                 
                 // Interactive Shifter Knob
                 ShifterKnobView(isGrinding: model.isGrinding)
-                    .offset(x: model.shifterPos.x * maxHRange, y: -model.shifterPos.y * maxVRange)
+                    .offset(x: model.shifterPos.x * maxHRange + grindX, y: -model.shifterPos.y * maxVRange + grindY)
                     .gesture(
                         DragGesture(minimumDistance: 0)
                             .onChanged { value in

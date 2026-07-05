@@ -4,14 +4,48 @@
 //
 
 import SwiftUI
+import Combine
 
 struct DashboardView: View {
     @ObservedObject var model: ShifterViewModel
     
+    @State private var flashState = false
+    private let flashTimer = Timer.publish(every: 0.08, on: .main, in: .common).autoconnect()
+    
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
+            // Shift Lights Indicator (F1-Style)
+            HStack(spacing: 5) {
+                ForEach(0..<7) { index in
+                    Circle()
+                        .fill(shiftLightColor(for: index))
+                        .frame(width: 7, height: 7)
+                        .shadow(color: shiftLightColor(for: index).opacity(isShiftLightActive(for: index) ? 0.8 : 0.0), radius: isShiftLightActive(for: index) ? 3 : 0)
+                }
+            }
+            .padding(.bottom, 2)
+            .onReceive(flashTimer) { _ in
+                flashState.toggle()
+            }
+            
             // Main RPM Gauge and Speedometer
             ZStack {
+                // Background radial flame flash for exhaust pops
+                if model.showExhaustFlash {
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [Color.orange.opacity(0.45), Color.red.opacity(0.2), Color.clear],
+                                center: .center,
+                                startRadius: 15,
+                                endRadius: 85
+                            )
+                        )
+                        .frame(width: 170, height: 170)
+                        .blur(radius: 4)
+                        .transition(.opacity)
+                }
+                
                 // Carbon-textured circular background
                 Circle()
                     .fill(Color(red: 0.1, green: 0.1, blue: 0.12))
@@ -123,12 +157,15 @@ struct DashboardView: View {
                 }
             }
             .frame(width: 170, height: 170)
+            .offset(x: model.isGrinding ? CGFloat.random(in: -2.5...2.5) : 0, y: model.isGrinding ? CGFloat.random(in: -2.5...2.5) : 0)
+            .opacity(model.isCranking ? (flashState ? 0.35 : 0.75) : 1.0)
             
             // Warnings & Messages Overlay
             HStack(spacing: 6) {
                 warningBadge(text: "STALL", isActive: model.isStalled, color: .orange)
                 warningBadge(text: "GRIND", isActive: model.isGrinding, color: .red)
                 warningBadge(text: "BLOWN", isActive: model.isEngineBlown, color: .red)
+                warningBadge(text: "🔥 POP", isActive: model.showExhaustFlash, color: .orange)
             }
         }
     }
@@ -179,6 +216,48 @@ struct DashboardView: View {
         let y = size / 2.0 + radius * CGFloat(sin(radians))
         
         return CGPoint(x: x, y: y)
+    }
+    
+    private func isShiftLightActive(for index: Int) -> Bool {
+        let redline = model.redlineRPM
+        let currentRPM = model.rpm
+        
+        switch index {
+        case 0: return currentRPM >= redline * 0.70
+        case 1: return currentRPM >= redline * 0.78
+        case 2: return currentRPM >= redline * 0.85
+        case 3: return currentRPM >= redline * 0.90
+        case 4: return currentRPM >= redline * 0.94
+        case 5:
+            if currentRPM >= redline * 0.97 {
+                return currentRPM >= redline * 0.99 ? flashState : true
+            }
+            return false
+        case 6:
+            if currentRPM >= redline * 0.99 {
+                return flashState
+            }
+            return false
+        default:
+            return false
+        }
+    }
+    
+    private func shiftLightColor(for index: Int) -> Color {
+        let active = isShiftLightActive(for: index)
+        if !active {
+            switch index {
+            case 0, 1: return Color.green.opacity(0.12)
+            case 2, 3, 4: return Color.yellow.opacity(0.12)
+            default: return Color.red.opacity(0.12)
+            }
+        }
+        
+        switch index {
+        case 0, 1: return Color.green
+        case 2, 3, 4: return Color.yellow
+        default: return Color.red
+        }
     }
 }
 
