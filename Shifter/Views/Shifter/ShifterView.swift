@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct ShifterView: View {
-    @ObservedObject var model: ShifterModel
+    @ObservedObject var model: ShifterViewModel
     
     @State private var dragStartPos: CGPoint = .zero
     
@@ -82,7 +82,7 @@ struct ShifterView: View {
 #Preview {
     ZStack {
         Color.black.edgesIgnoringSafeArea(.all)
-        ShifterView(model: ShifterModel())
+        ShifterView(model: ShifterViewModel())
             .frame(width: 300, height: 300)
     }
 }

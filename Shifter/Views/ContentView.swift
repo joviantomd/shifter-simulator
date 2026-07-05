@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct ContentView: View {
-    @StateObject private var model = ShifterModel()
+    @StateObject private var model = ShifterViewModel()
     
     var body: some View {
         GeometryReader { geometry in

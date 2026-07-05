@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct GameModeView: View {
-    @ObservedObject var model: ShifterModel
+    @ObservedObject var model: ShifterViewModel
     var isLandscape: Bool = false
     
     var body: some View {
@@ -163,7 +163,7 @@ struct GameModeView: View {
 #Preview {
     ZStack {
         Color.black.edgesIgnoringSafeArea(.all)
-        let m = ShifterModel()
+        let m = ShifterViewModel()
         GameModeView(model: m, isLandscape: true)
             .onAppear {
                 m.isEngineRunning = true

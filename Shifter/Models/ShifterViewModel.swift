@@ -1,12 +1,12 @@
 //
-//  ShifterModel.swift
+//  ShifterViewModel.swift
 //  Shifter
 //
 
 import SwiftUI
 import Combine
 
-class ShifterModel: ObservableObject {
+class ShifterViewModel: ObservableObject {
     // Engine State
     @Published var isEngineRunning = false
     @Published var isStalled = false
@@ -39,68 +39,24 @@ class ShifterModel: ObservableObject {
         }
     }
     
-    // Physics variables (dynamic based on selected engine)
+    // Delegate physics values to DrivetrainPhysics
     var idleRPM: Double {
-        switch selectedEngine {
-        case .v8: return 800.0
-        case .v10: return 900.0
-        case .v12: return 1000.0
-        }
+        DrivetrainPhysics(engine: selectedEngine).idleRPM
     }
     
     var redlineRPM: Double {
-        switch selectedEngine {
-        case .v8: return 6000.0
-        case .v10: return 7200.0
-        case .v12: return 8500.0
-        }
+        DrivetrainPhysics(engine: selectedEngine).redlineRPM
     }
     
     var maxRPM: Double {
-        switch selectedEngine {
-        case .v8: return 7000.0
-        case .v10: return 8200.0
-        case .v12: return 9500.0
-        }
+        DrivetrainPhysics(engine: selectedEngine).maxRPM
     }
     
     var maxTachTicks: Int {
         switch selectedEngine {
-        case .v8: return 8  // 0 to 7
-        case .v10: return 9 // 0 to 8
-        case .v12: return 11 // 0 to 10
-        }
-    }
-    
-    var engineInertiaUp: Double {
-        switch selectedEngine {
-        case .v8: return 0.11
-        case .v10: return 0.16
-        case .v12: return 0.22
-        }
-    }
-    
-    var engineInertiaDown: Double {
-        switch selectedEngine {
-        case .v8: return 0.06
-        case .v10: return 0.09
-        case .v12: return 0.14
-        }
-    }
-    
-    var creepAssistStrength: Double {
-        switch selectedEngine {
-        case .v8: return 0.32
-        case .v10: return 0.24
-        case .v12: return 0.17
-        }
-    }
-    
-    var stallDelayFrames: Int {
-        switch selectedEngine {
-        case .v8: return 18
-        case .v10: return 12
-        case .v12: return 7
+        case .v8: return 8  // 0 to 7 (7000 RPM max)
+        case .v10: return 9 // 0 to 8 (8200 RPM max)
+        case .v12: return 10 // 0 to 9 (9500 RPM max - fixes tachometer dial overflow)
         }
     }
     
@@ -111,6 +67,9 @@ class ShifterModel: ObservableObject {
     @Published var feedbackText = "Pilih Mode Game untuk Memulai!"
     @Published var feedbackColor = Color.white
     @Published var activeChallenge: GearChallenge?
+    
+    // State to verify that shift actually started from startGear (fixes instant win)
+    private var challengeStartedFromStartGear = false
     
     private var timer: AnyCancellable?
     private var gameTimer: AnyCancellable?
@@ -127,12 +86,10 @@ class ShifterModel: ObservableObject {
     func startEngine() {
         guard !isEngineBlown && !isEngineRunning && !isCranking else { return }
         
-        // Safety lock: Must be in Neutral OR Clutch fully depressed
         let isClutchPressed = clutchLevel >= 0.70
         let isNeutral = currentGear == .neutral
         
         if !isNeutral && !isClutchPressed {
-            // Jerk forward, shake, and stall immediately
             speed = max(0.0, speed + 3.0)
             isStalled = true
             isEngineRunning = false
@@ -185,8 +142,6 @@ class ShifterModel: ObservableObject {
         HapticManager.shared.successFeedback()
     }
     
-    // MARK: - Game Loops
-    
     private func startPhysicsLoop() {
         timer = Timer.publish(every: 0.02, on: .main, in: .common)
             .autoconnect()
@@ -196,26 +151,24 @@ class ShifterModel: ObservableObject {
     }
     
     private func updatePhysics() {
+        let physics = DrivetrainPhysics(engine: selectedEngine)
+        
         if isCranking {
             crankTimeCounter += 1
-            
-            // Cranking RPM with minor compression speed fluctuation
             let baseCrankRPM = selectedEngine == .v8 ? 180.0 : (selectedEngine == .v10 ? 250.0 : 300.0)
             rpm = baseCrankRPM + Double.random(in: -10...10)
             SoundManager.shared.setRPM(rpm, isGasPressed: false)
             
-            // Rhythmic starter haptic clicks
             if crankTimeCounter % 4 == 0 {
                 HapticManager.shared.engineRumbleTick(intensity: 0.45)
             }
             
-            if crankTimeCounter >= 35 { // ~0.7 seconds of cranking
+            if crankTimeCounter >= 35 {
                 isCranking = false
                 isEngineRunning = true
                 SoundManager.shared.setCranking(false)
                 SoundManager.shared.startEngineSound()
                 
-                // Flare engine to 1200 RPM, then decay to idle!
                 rpm = 1200.0
                 SoundManager.shared.setRPM(rpm, isGasPressed: false)
                 
@@ -227,14 +180,12 @@ class ShifterModel: ObservableObject {
         }
         
         guard isEngineRunning else {
-            // Slowly coast to stop
             rpm = 0.0
             boostLevel = 0.0
             isEngineLugging = false
             SoundManager.shared.setLugging(false)
             SoundManager.shared.setTurboBoost(0.0)
             
-            // Calculate drag based on gear/clutch state (compression braking on dead engine)
             let isClutchEngaged = clutchLevel < 0.70 && actualEngagedGear != .neutral
             let dragForce = isClutchEngaged ? 1.8 : 0.18
             
@@ -244,27 +195,6 @@ class ShifterModel: ObservableObject {
                 speed = min(0, speed + dragForce)
             }
             return
-        }
-        
-        // Apply braking deceleration
-        if brakeLevel > 0.0 {
-            let brakingForce = brakeLevel * 0.75
-            if speed > 0 {
-                speed = max(0.0, speed - brakingForce)
-            } else if speed < 0 {
-                speed = min(0.0, speed + brakingForce)
-            }
-        }
-        
-        // Calculate clutch slip coefficient:
-        // 1.0 = fully disengaged (slip), 0.0 = fully engaged (locked)
-        let clutchSlip: Double
-        if clutchLevel >= 0.70 {
-            clutchSlip = 1.0
-        } else if clutchLevel <= 0.20 {
-            clutchSlip = 0.0
-        } else {
-            clutchSlip = (clutchLevel - 0.20) / 0.50
         }
         
         // 0. Auto-engage gear if user is grinding and then presses the clutch
@@ -280,7 +210,6 @@ class ShifterModel: ObservableObject {
         
         // 1. Rev-Matching target and evaluation logic
         if clutchLevel >= 0.70 {
-            // Clutch fully disengaged: calculate rev-match target if gear is slotted
             wasClutchDisengaged = true
             if currentGear != .neutral {
                 let factor = currentGear.speedFactor
@@ -289,7 +218,6 @@ class ShifterModel: ObservableObject {
                 targetRevMatchRPM = nil
             }
         } else if clutchLevel < 0.70 && wasClutchDisengaged && actualEngagedGear != .neutral {
-            // Clutch starts to engage: Evaluate match quality
             wasClutchDisengaged = false
             if let targetRPM = targetRevMatchRPM {
                 let rpmDiff = abs(rpm - targetRPM)
@@ -307,17 +235,14 @@ class ShifterModel: ObservableObject {
                 } else {
                     feedbackText = "⚠️ SENTAKAN KOPLING! RPM tidak sesuai."
                     feedbackColor = .orange
-                    HapticManager.shared.gearGrind() // trigger heavier shock
+                    HapticManager.shared.gearGrind()
                     
-                    // Drivetrain shock: engine spinning faster pulls speed UP, engine spinning slower drags speed DOWN
                     if rpm > targetRPM {
-                        // Jerk forward
                         speed = min(350.0, speed + 5.0)
-                        rpm = max(idleRPM, rpm - 1000.0)
+                        rpm = max(physics.idleRPM, rpm - 1000.0)
                     } else {
-                        // Jerk backward (engine braking shock)
                         speed = max(0.0, speed - 6.0)
-                        rpm = min(redlineRPM, rpm + 1000.0)
+                        rpm = min(physics.redlineRPM, rpm + 1000.0)
                     }
                 }
             }
@@ -327,29 +252,36 @@ class ShifterModel: ObservableObject {
             wasClutchDisengaged = false
         }
         
-        // 2. Turbo Boost and Blow-Off Valve (BOV) logic
-        // Accumulate boost pressure above 2000 RPM up to 1.5 BAR based on throttle
-        let rpmFactor = max(0.0, (rpm - 2000.0) / 4500.0)
-        // Celah 3: boost is cut in neutral to prevent revving boost build-up
-        let loadMultiplier = (actualEngagedGear == .neutral) ? 0.15 : 1.0
-        let targetBoost = gasLevel * rpmFactor * 1.5 * loadMultiplier
-        boostLevel += (targetBoost - boostLevel) * 0.08
+        // Perform physics step using DrivetrainPhysics
+        let input = DrivetrainPhysics.Input(
+            rpm: rpm,
+            speed: speed,
+            gear: actualEngagedGear,
+            clutchLevel: clutchLevel,
+            gasLevel: gasLevel,
+            brakeLevel: brakeLevel,
+            boostLevel: boostLevel
+        )
+        let output = physics.step(input: input)
+        
+        rpm = output.rpm
+        speed = output.speed
+        boostLevel = output.boostLevel
         
         // Trigger BOV and exhaust pops on rapid lift off
         if previousGasLevel > 0.5 && gasLevel < 0.15 && boostLevel > 0.3 {
             SoundManager.shared.playBlowOff()
             SoundManager.shared.triggerExhaustPops()
-            HapticManager.shared.gearSelected() // soft click/warning
+            HapticManager.shared.gearSelected()
             boostLevel = 0.0
         }
         previousGasLevel = gasLevel
         SoundManager.shared.setTurboBoost(boostLevel)
         
-        // 3. Engine Lugging logic
-        let isLugging = actualEngagedGear != .neutral && clutchLevel < 0.3 && rpm < 1100.0 && gasLevel > 0.25
-        if isLugging != isEngineLugging {
-            isEngineLugging = isLugging
-            SoundManager.shared.setLugging(isLugging)
+        // Sync Lugging state
+        if output.isLugging != isEngineLugging {
+            isEngineLugging = output.isLugging
+            SoundManager.shared.setLugging(output.isLugging)
         }
         
         if isEngineLugging {
@@ -362,82 +294,15 @@ class ShifterModel: ObservableObject {
             luggingHapticCounter = 0
         }
         
+        // Check Stall / Money Shift conditions when clutch is engaged under gear load
         let isNeutral = actualEngagedGear == .neutral
-        
-        // Calculate Auto-Throttle (ECU Idle Governor) to prevent stall under light clutch release
-        var effectiveGas = gasLevel
-        if !isNeutral && clutchLevel < 0.70 {
-            let loadFactor = 1.0 - clutchSlip // 0.0 at fully disengaged, 1.0 at fully engaged
-            
-            // 1. Proactive Creep Assist: raises RPM slightly as clutch enters bite zone (simulates ECU load helper)
-            let proactiveAssist = creepAssistStrength * loadFactor
-            
-            // 2. Reactive Anti-Stall Assist: kicks in harder if RPM gets dragged down below idle
-            var reactiveAssist: Double = 0.0
-            if rpm < idleRPM {
-                reactiveAssist = min(0.35, (idleRPM - rpm) / 250.0 * loadFactor)
-            }
-            
-            effectiveGas = max(effectiveGas, max(proactiveAssist, reactiveAssist))
-        }        // 4. Calculate Engine RPM and Vehicle Speed (Continuous Blending Logic)
-        let factor = actualEngagedGear.speedFactor
-        let wheelRPM = factor != 0 ? (abs(speed) / abs(factor)) * 1000.0 : 0.0
-        let engineFreeRPM = idleRPM + (effectiveGas * (redlineRPM - idleRPM))
-        
-        // Define blending transition weight: 1.0 = fully disengaged free revving, 0.0 = fully engaged
+        let clutchSlip = clutchLevel >= 0.70 ? 1.0 : (clutchLevel <= 0.20 ? 0.0 : (clutchLevel - 0.20) / 0.50)
         let transitionWeight = isNeutral ? 1.0 : clutchSlip
         
-        // State A: Free Revving Target & Inertia
-        let targetRPM_Free = engineFreeRPM
-        let revSpeed_Free = effectiveGas > 0 ? engineInertiaUp : engineInertiaDown
-        
-        // State B: Slipping/Engaged Target & Inertia
-        let blendFactor = sqrt(clutchSlip)
-        let targetRPM_Engaged = engineFreeRPM * blendFactor + wheelRPM * (1.0 - blendFactor)
-        let revSpeed_Engaged = 0.18
-        
-        // Blend targets and response speeds continuously
-        let finalTargetRPM = targetRPM_Free * transitionWeight + targetRPM_Engaged * (1.0 - transitionWeight)
-        let finalRevSpeed = revSpeed_Free * transitionWeight + revSpeed_Engaged * (1.0 - transitionWeight)
-        
-        rpm += (finalTargetRPM - rpm) * finalRevSpeed
-        
-        // Limit RPM bounce near redline if pinned
-        if rpm > redlineRPM {
-            rpm += Double.random(in: -150...50)
-            rpm = min(rpm, maxRPM)
-        }
-        
-        // Apply acceleration (torque transfer) & coast friction deceleration
-        let coastDecel = 0.1 * transitionWeight
-        let slipFactor = 1.0 - clutchSlip
-        let speedDifference = engineFreeRPM - wheelRPM
-        let torque = slipFactor * (speedDifference / 1000.0)
-        
-        let gearRatioRawValue = Double(actualEngagedGear.rawValue)
-        let gearTorqueFactor = gearRatioRawValue > 0 ? 1.0 / gearRatioRawValue : 1.0
-        let acceleration = torque * 0.15 * gearTorqueFactor
-        
-        if actualEngagedGear == .reverse {
-            speed -= acceleration
-            speed = max(-30, min(0, speed))
-        } else if actualEngagedGear != .neutral {
-            speed += acceleration
-            speed = max(0, min(350, speed))
-        }
-        
-        if speed > 0 {
-            speed = max(0.0, speed - coastDecel)
-        } else if speed < 0 {
-            speed = min(0.0, speed + coastDecel)
-        }
-        
-        // Check Stall / Money Shift conditions when clutch is engaged under gear load
         if !isNeutral && transitionWeight < 1.0 {
-            // Check Stall Condition with delay buffer (gives ECU time to fight and lets player recover)
             if rpm < 520 {
                 stallTimeCounter += 1
-                if stallTimeCounter >= stallDelayFrames {
+                if stallTimeCounter >= physics.stallDelayFrames {
                     triggerStall()
                     return
                 }
@@ -445,8 +310,7 @@ class ShifterModel: ObservableObject {
                 stallTimeCounter = 0
             }
             
-            // Check Money Shift / Overrev Engine Blown Condition
-            if rpm > redlineRPM + 800 {
+            if rpm > physics.redlineRPM + 800 {
                 triggerEngineBlow()
                 return
             }
@@ -454,22 +318,17 @@ class ShifterModel: ObservableObject {
             stallTimeCounter = 0
         }
         
-        // 5. Continuous Engine Rumble & Clutch Shudder Haptics (Vibrations)
+        // Continuous Engine Rumble & Clutch Shudder Haptics
         if isEngineRunning && !isMuted {
-            let isNeutral = actualEngagedGear == .neutral
-            let factor = actualEngagedGear.speedFactor
-            let wheelRPM = factor != 0 ? (abs(speed) / abs(factor)) * 1000.0 : 0.0
-            let engineFreeRPM = idleRPM + (effectiveGas * (redlineRPM - idleRPM))
+            let engineFreeRPM = physics.idleRPM + (gasLevel * (physics.redlineRPM - physics.idleRPM))
             
-            // Calculate clutch shudder intensity when slipping under load (speedDiff indicates slip torque)
             var clutchShudder: Double = 0.0
             if !isNeutral && clutchSlip > 0.0 && clutchSlip < 1.0 {
-                let speedDiff = abs(engineFreeRPM - wheelRPM)
+                let speedDiff = abs(engineFreeRPM - output.wheelRPM)
                 let loadFactor = 1.0 - clutchSlip
                 clutchShudder = loadFactor * min(1.0, speedDiff / 1500.0) * 0.55
             }
             
-            // Speed up haptic ticks when engine is shuddering/lugging
             let shudderReduction = clutchShudder > 0.15 ? 2 : 0
             let rumbleInterval = max(2, Int(12.0 - (rpm / 6500.0) * 9.0) - shudderReduction)
             
@@ -491,6 +350,9 @@ class ShifterModel: ObservableObject {
         
         // Monitor active challenge requirements
         if isGameModeActive {
+            if let challenge = activeChallenge, actualEngagedGear == challenge.startGear {
+                challengeStartedFromStartGear = true
+            }
             checkChallengeProgress()
         }
     }
@@ -527,7 +389,7 @@ class ShifterModel: ObservableObject {
     
     // MARK: - Shifter Position Mapping and Snapping
     
-    private var lastCrossingSegmentX: Int = 0 // Prevents rapid detent triggers
+    private var lastCrossingSegmentX: Int = 0
     
     func moveShifter(to proposedPosition: CGPoint) {
         guard !isEngineBlown else { return }
@@ -535,11 +397,9 @@ class ShifterModel: ObservableObject {
         var cx = proposedPosition.x
         var cy = proposedPosition.y
         
-        // Boundaries
         cx = max(-1.0, min(1.0, cx))
         cy = max(-1.0, min(1.0, cy))
         
-        // Determine active column lock based on previous locked position
         var activeColX: CGFloat? = nil
         if abs(shifterPos.y) > 0.2 {
             if abs(shifterPos.x - (-0.9)) < 0.1 { activeColX = -0.9 }
@@ -548,7 +408,6 @@ class ShifterModel: ObservableObject {
             else if abs(shifterPos.x - 0.9) < 0.1 { activeColX = 0.9 }
         }
         
-        // Dynamic snap width based on channel lock (Hysteresis)
         let enterWidth: CGFloat = 0.2
         let exitWidth: CGFloat = 0.38
         
@@ -560,34 +419,30 @@ class ShifterModel: ObservableObject {
         let inNeutralRow = abs(cy) < 0.25
         
         if inNeutralRow {
-            // Stop grinding if they pull the shifter back to the neutral alley
             if isGrinding {
                 isGrinding = false
                 SoundManager.shared.stopGrinding()
             }
             
-            // Neutral alley: freely slide x, y stays close to 0
             if !inRCol && !inLeftCol && !inCenterCol && !inRightCol {
                 cy = 0.0
             }
             
-            // Detent click feedback when crossing gate entry lines on neutral alley
             let currentSegment: Int
-            if cx < -0.6 { currentSegment = -3 }      // R Column gate entry
-            else if cx < -0.15 { currentSegment = -2 }  // 1-2 Column gate entry
-            else if cx < 0.15 { currentSegment = -1 }   // Center zone
-            else if cx < 0.6 { currentSegment = 1 }     // 3-4 Column gate entry
-            else { currentSegment = 2 }                 // 5-6 Column gate entry
+            if cx < -0.6 { currentSegment = -3 }
+            else if cx < -0.15 { currentSegment = -2 }
+            else if cx < 0.15 { currentSegment = -1 }
+            else if cx < 0.6 { currentSegment = 1 }
+            else { currentSegment = 2 }
             
             if currentSegment != lastCrossingSegmentX {
                 HapticManager.shared.gateClick()
                 lastCrossingSegmentX = currentSegment
             }
         } else {
-            // In a gate: snap x to the column center line
             if inRCol {
                 cx = -0.9
-                cy = max(0.0, cy) // Reverse is only UP (down is blocked)
+                cy = max(0.0, cy)
             } else if inLeftCol {
                 cx = -0.3
             } else if inCenterCol {
@@ -595,13 +450,11 @@ class ShifterModel: ObservableObject {
             } else if inRightCol {
                 cx = 0.9
             } else {
-                // If dragged out of channel, snap back to neutral row
                 cy = 0.0
             }
             
-            // Shifter Gate Blocking: Block knob from entering slot fully without clutch when engine is running (grinds and resists)
             if clutchLevel < 0.70 && isEngineRunning {
-                cy = max(-0.35, min(0.35, cy)) // limit visual lever travel to 35%
+                cy = max(-0.35, min(0.35, cy))
                 
                 if !isGrinding {
                     isGrinding = true
@@ -615,7 +468,6 @@ class ShifterModel: ObservableObject {
         
         shifterPos = CGPoint(x: cx, y: cy)
         
-        // Detect gear selection based on snapped coordinates
         let detectedGear = detectGear(at: shifterPos)
         
         if detectedGear != currentGear {
@@ -627,7 +479,7 @@ class ShifterModel: ObservableObject {
         let snapThreshold: CGFloat = 0.75
         
         if pos.y > snapThreshold {
-            if pos.x < -0.6 { return .reverse } // Reverse at top-left
+            if pos.x < -0.6 { return .reverse }
             if pos.x >= -0.6 && pos.x < 0.0 { return .first }
             if pos.x >= 0.0 && pos.x < 0.6 { return .third }
             if pos.x >= 0.6 { return .fifth }
@@ -688,7 +540,7 @@ class ShifterModel: ObservableObject {
         let targetGear = detectGear(at: shifterPos)
         if targetGear == .neutral {
             withAnimation(.spring(response: 0.25, dampingFraction: 0.65)) {
-                shifterPos = .zero // Centering spring!
+                shifterPos = .zero
             }
             currentGear = .neutral
             actualEngagedGear = .neutral
@@ -766,7 +618,6 @@ class ShifterModel: ObservableObject {
     }
     
     private func generateNextChallenge() {
-        // Build a random challenge depending on current speed
         let challengeList: [GearChallenge] = [
             GearChallenge(
                 type: .upshift,
@@ -842,36 +693,32 @@ class ShifterModel: ObservableObject {
             )
         ]
         
-        // Pick one that matches, or just a random one and set the vehicle state to fit
         let randomIndex = Int.random(in: 0..<challengeList.count)
-        let chosen = challengeList[randomIndex]
-        activeChallenge = chosen
+        var chosen = challengeList[randomIndex]
         
-        // Prepare the simulation state slightly for the challenge so it's realistic
         if speed == 0 && chosen.startGear != .first {
-            // If they are static, force first gear target instead
-            activeChallenge = challengeList[0]
+            chosen = challengeList[0]
         }
         
-        guard let challenge = activeChallenge else { return }
-        feedbackText = "🎯 TANTANGAN: \(challenge.instruction)"
+        activeChallenge = chosen
+        challengeStartedFromStartGear = (actualEngagedGear == chosen.startGear)
+        
+        feedbackText = "🎯 TANTANGAN: \(chosen.instruction)"
         feedbackColor = .cyan
     }
     
     private func checkChallengeProgress() {
         guard let challenge = activeChallenge else { return }
         
-        // Validate if they successfully shifted into target gear, released the clutch and are matching speed
-        if actualEngagedGear == challenge.targetGear && clutchLevel < 0.1 {
-            // Speed within target range?
+        if challengeStartedFromStartGear && actualEngagedGear == challenge.targetGear && clutchLevel < 0.1 {
             if challenge.targetSpeedRange.contains(speed) {
-                // Success! Calculate score
                 currentScore += 10
                 feedbackText = "✨ PERFECT SHIFT! +10 Poin."
                 feedbackColor = .green
                 HapticManager.shared.successFeedback()
                 
-                // Load next challenge after short delay
+                challengeStartedFromStartGear = false
+                
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                     guard let self = self, self.isGameModeActive else { return }
                     self.generateNextChallenge()

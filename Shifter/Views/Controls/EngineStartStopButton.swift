@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct EngineStartStopButton: View {
-    @ObservedObject var model: ShifterModel
+    @ObservedObject var model: ShifterViewModel
     
     var body: some View {
         Button(action: {

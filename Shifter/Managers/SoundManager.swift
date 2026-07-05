@@ -14,9 +14,37 @@ class SoundManager {
     private var eqNode: AVAudioUnitEQ?
     private var isEngineRunning = false
     
-    // Engine sound parameters
-    private var rpm: Double = 1000.0
-    private var isGasPressed: Bool = false
+    // Thread safety synchronization lock
+    private let threadLock = NSLock()
+    private var _rpm: Double = 1000.0
+    private var _isGasPressed: Bool = false
+    
+    // Thread-safe computed properties
+    private var rpm: Double {
+        get {
+            threadLock.lock()
+            defer { threadLock.unlock() }
+            return _rpm
+        }
+        set {
+            threadLock.lock()
+            defer { threadLock.unlock() }
+            _rpm = newValue
+        }
+    }
+    
+    private var isGasPressed: Bool {
+        get {
+            threadLock.lock()
+            defer { threadLock.unlock() }
+            return _isGasPressed
+        }
+        set {
+            threadLock.lock()
+            defer { threadLock.unlock() }
+            _isGasPressed = newValue
+        }
+    }
     
     var isMuted: Bool = false
     private var renderedRPM: Double = 1000.0

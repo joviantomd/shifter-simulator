@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct EngineSelectorView: View {
-    @ObservedObject var model: ShifterModel
+    @ObservedObject var model: ShifterViewModel
     
     var body: some View {
         HStack(spacing: 0) {

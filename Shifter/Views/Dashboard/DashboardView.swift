@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct DashboardView: View {
-    @ObservedObject var model: ShifterModel
+    @ObservedObject var model: ShifterViewModel
     
     var body: some View {
         VStack(spacing: 8) {
@@ -185,6 +185,6 @@ struct DashboardView: View {
 #Preview {
     ZStack {
         Color.black.edgesIgnoringSafeArea(.all)
-        DashboardView(model: ShifterModel())
+        DashboardView(model: ShifterViewModel())
     }
 }
