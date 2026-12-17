@@ -35,9 +35,11 @@ Shifter/
 │   └── ShifterApp.swift                  # Entry point (@main)
 │
 ├── Models/
-│   ├── Gear.swift                        # Enum Gear (N, 1-6, R), ChallengeType, GearChallenge
+│   ├── Gear.swift                        # Enum Gear (N, 1-6, R) dan rasio/posisi gigi
+│   ├── GearChallenge.swift               # Model ChallengeType & GearChallenge
 │   ├── EngineType.swift                  # Enum EngineType (V8, V10, V12)
-│   └── ShifterModel.swift               # ViewModel utama — engine physics, shifter logic, game mode
+│   ├── DrivetrainPhysics.swift           # Simulasi fisika drivetrain (inertia, clutch, stall, boost)
+│   └── ShifterViewModel.swift            # ViewModel utama — state mesin, shifter logic, game mode
 │
 ├── Views/
 │   ├── ContentView.swift                 # Main layout orchestrator (header + pedals + dashboard + shifter)
